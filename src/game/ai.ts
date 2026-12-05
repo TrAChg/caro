@@ -5,6 +5,7 @@ const SCORE = {
   WIN: 1_000_000,
   OPEN_FOUR: 100_000,
   FORK_BONUS: 45_000,
+  OPEN_THREE_BROKEN_FOUR: 20_000,
   OPEN_THREE: 15_000,
   HALF_FOUR: 12_000,
   BROKEN_FOUR: 10_000,
@@ -12,7 +13,6 @@ const SCORE = {
   HALF_THREE: 1_500,
   OPEN_TWO: 800,
   HALF_TWO: 120,
-  DEAD_FOUR: 200,
   OPEN_ONE: 40,
   HALF_ONE: 10,
 } as const;
@@ -78,34 +78,45 @@ function countContiguous(
   return count;
 }
 
-function countAvailableSpan(
+function hasWinnableSpan(
   board: Board,
   row: number,
   col: number,
   dr: number,
   dc: number,
   opponent: Player,
-): number {
+  blockTwoEnds: boolean,
+): boolean {
   const size = board.length;
   let span = 1;
 
   let r = row - dr;
   let c = col - dc;
-  while (isInBounds(r, c, size) && board[r][c] !== opponent && span < 9) {
+  while (isInBounds(r, c, size) && board[r][c] !== opponent && span < 6) {
     span++;
     r -= dr;
     c -= dc;
   }
+  const negEndOpponent = isInBounds(r, c, size) && board[r][c] === opponent;
 
   r = row + dr;
   c = col + dc;
-  while (isInBounds(r, c, size) && board[r][c] !== opponent && span < 9) {
+  while (isInBounds(r, c, size) && board[r][c] !== opponent && span < 6) {
     span++;
     r += dr;
     c += dc;
   }
+  const posEndOpponent = isInBounds(r, c, size) && board[r][c] === opponent;
 
-  return span;
+  if (span < 5) {
+    return false;
+  }
+
+  if (blockTwoEnds && span === 5 && negEndOpponent && posEndOpponent) {
+    return false;
+  }
+
+  return true;
 }
 
 function evaluateDirection(
@@ -120,8 +131,7 @@ function evaluateDirection(
   const size = board.length;
   const opponent = getOpponent(player);
 
-  // If fewer than 5 non-opponent cells exist along this axis, no 5-in-a-row is possible
-  if (countAvailableSpan(board, row, col, dr, dc, opponent) < 5) {
+  if (!hasWinnableSpan(board, row, col, dr, dc, opponent, blockTwoEnds)) {
     return { score: 0, isMajorThreat: false };
   }
 
@@ -134,20 +144,12 @@ function evaluateDirection(
   const afterRow = row + (posCount + 1) * dr;
   const afterCol = col + (posCount + 1) * dc;
 
-  const beforeInBounds = isInBounds(beforeRow, beforeCol, size);
-  const afterInBounds = isInBounds(afterRow, afterCol, size);
-
-  const beforeOpen = beforeInBounds && board[beforeRow][beforeCol] === null;
-  const afterOpen = afterInBounds && board[afterRow][afterCol] === null;
-  const beforeOpponent = beforeInBounds && board[beforeRow][beforeCol] === opponent;
-  const afterOpponent = afterInBounds && board[afterRow][afterCol] === opponent;
+  const beforeOpen = isInBounds(beforeRow, beforeCol, size) && board[beforeRow][beforeCol] === null;
+  const afterOpen = isInBounds(afterRow, afterCol, size) && board[afterRow][afterCol] === null;
 
   const openEnds = (beforeOpen ? 1 : 0) + (afterOpen ? 1 : 0);
 
   if (total >= 5) {
-    if (blockTwoEnds && total === 5 && beforeOpponent && afterOpponent) {
-      return { score: 0, isMajorThreat: false };
-    }
     return { score: SCORE.WIN, isMajorThreat: true };
   }
 
@@ -160,35 +162,23 @@ function evaluateDirection(
     : 0;
 
   if (total === 4) {
-    if (openEnds === 2) {
-      return { score: SCORE.OPEN_FOUR, isMajorThreat: true };
-    }
-    if (openEnds === 1) {
-      // Under Vietnamese Caro rule, a half-open 4 whose only open end leads directly
-      // into an opponent piece (O X X X X _ O) cannot win on completion.
-      if (blockTwoEnds) {
-        if (beforeOpen && afterOpponent) {
-          const beyondRow = beforeRow - dr;
-          const beyondCol = beforeCol - dc;
-          if (isInBounds(beyondRow, beyondCol, size) && board[beyondRow][beyondCol] === opponent) {
-            return { score: SCORE.DEAD_FOUR, isMajorThreat: false };
-          }
-        }
-        if (afterOpen && beforeOpponent) {
-          const beyondRow = afterRow + dr;
-          const beyondCol = afterCol + dc;
-          if (isInBounds(beyondRow, beyondCol, size) && board[beyondRow][beyondCol] === opponent) {
-            return { score: SCORE.DEAD_FOUR, isMajorThreat: false };
-          }
-        }
-      }
-      return { score: SCORE.HALF_FOUR, isMajorThreat: true };
-    }
-    return { score: 0, isMajorThreat: false };
+    return openEnds === 2
+      ? { score: SCORE.OPEN_FOUR, isMajorThreat: true }
+      : { score: SCORE.HALF_FOUR, isMajorThreat: true };
+  }
+
+  const hasNegBrokenFour = total + negGapCount >= 4;
+  const hasPosBrokenFour = total + posGapCount >= 4;
+
+  if (hasNegBrokenFour && hasPosBrokenFour) {
+    return { score: SCORE.OPEN_FOUR, isMajorThreat: true };
   }
 
   // Broken 4: e.g. XXX_X or XX_XX
-  if (total + negGapCount >= 4 || total + posGapCount >= 4) {
+  if (hasNegBrokenFour || hasPosBrokenFour) {
+    if (total === 3 && openEnds === 2) {
+      return { score: SCORE.OPEN_THREE_BROKEN_FOUR, isMajorThreat: true };
+    }
     return { score: SCORE.BROKEN_FOUR, isMajorThreat: true };
   }
 
