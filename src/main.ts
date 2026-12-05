@@ -11,10 +11,19 @@ import {
   resetGame,
   undoMove,
 } from './game/engine';
-import type { GameMode, GameState, Player } from './game/types';
+import {
+  DEFAULT_SCOREBOARD,
+  loadScoreboard,
+  loadSettings,
+  recordGameOutcome,
+  saveScoreboard,
+  saveSettings,
+} from './game/storage';
+import type { AiDifficulty, Coord, GameMode, GameState, Player, Scoreboard } from './game/types';
 
 const COL_LABELS = Array.from({ length: BOARD_SIZE }, (_, i) => String.fromCharCode(65 + i));
 const STAR_POINTS = new Set(['3,3', '3,11', '7,7', '11,3', '11,11']);
+const INITIAL_FOCUS: Coord = { row: Math.floor(BOARD_SIZE / 2), col: Math.floor(BOARD_SIZE / 2) };
 
 const X_SVG = `
   <svg class="piece piece-x" viewBox="0 0 24 24" aria-hidden="true">
@@ -31,6 +40,9 @@ const O_SVG = `
 class CaroApp {
   private root: HTMLElement;
   private state: GameState;
+  private scoreboard: Scoreboard;
+  private gameScored = false;
+  private focusedCell: Coord = { ...INITIAL_FOCUS };
   private aiTimer: number | null = null;
   private aiThinking = false;
 
@@ -40,22 +52,29 @@ class CaroApp {
   private statusBadge!: HTMLSpanElement;
   private statusText!: HTMLSpanElement;
   private moveCounter!: HTMLSpanElement;
+  private scoreXValue!: HTMLSpanElement;
+  private scoreDrawsValue!: HTMLSpanElement;
+  private scoreOValue!: HTMLSpanElement;
+  private resetScoresBtn!: HTMLButtonElement;
   private modePvpBtn!: HTMLButtonElement;
   private modeAiBtn!: HTMLButtonElement;
   private sideGroup!: HTMLDivElement;
   private sideXBtn!: HTMLButtonElement;
   private sideOBtn!: HTMLButtonElement;
+  private difficultyGroup!: HTMLDivElement;
+  private difficultyBtns: Record<AiDifficulty, HTMLButtonElement> = {} as Record<
+    AiDifficulty,
+    HTMLButtonElement
+  >;
   private ruleToggle!: HTMLInputElement;
   private undoBtn!: HTMLButtonElement;
   private newGameBtn!: HTMLButtonElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.state = createGameState({
-      mode: 'ai',
-      blockTwoEnds: true,
-      humanPlayer: 'X',
-    });
+    const savedSettings = loadSettings();
+    this.scoreboard = loadScoreboard();
+    this.state = createGameState(savedSettings);
 
     this.buildDom();
     this.bindEvents();
@@ -85,6 +104,7 @@ class CaroApp {
               </div>
               <div class="board-grid" role="grid" aria-label="15 by 15 Caro board"></div>
             </div>
+            <p class="keyboard-hint">Tip: Use arrow keys to move across the board and Enter or Space to place a stone.</p>
           </section>
 
           <aside class="panel" aria-label="Game controls">
@@ -94,6 +114,27 @@ class CaroApp {
                 <span class="status-text">X's Turn</span>
               </div>
               <span class="move-counter">Move 0</span>
+            </div>
+
+            <div class="control-group scoreboard-group">
+              <div class="scoreboard-header">
+                <span class="control-label">Scoreboard</span>
+                <button type="button" class="text-btn" data-action="reset-scores">Reset Scores</button>
+              </div>
+              <div class="scoreboard-grid" aria-label="Session scoreboard">
+                <div class="score-tile is-x">
+                  <span class="score-label">X Wins</span>
+                  <span class="score-value" data-score="x">0</span>
+                </div>
+                <div class="score-tile is-draw">
+                  <span class="score-label">Draws</span>
+                  <span class="score-value" data-score="draws">0</span>
+                </div>
+                <div class="score-tile is-o">
+                  <span class="score-label">O Wins</span>
+                  <span class="score-value" data-score="o">0</span>
+                </div>
+              </div>
             </div>
 
             <div class="control-group">
@@ -109,6 +150,15 @@ class CaroApp {
               <div class="segmented" role="group" aria-label="Player piece">
                 <button type="button" class="segmented-btn is-active" data-side="X">Play X (1st)</button>
                 <button type="button" class="segmented-btn" data-side="O">Play O (2nd)</button>
+              </div>
+            </div>
+
+            <div class="control-group" data-role="difficulty-group">
+              <span class="control-label">AI Difficulty</span>
+              <div class="segmented segmented-3" role="group" aria-label="AI difficulty">
+                <button type="button" class="segmented-btn" data-difficulty="easy">Easy</button>
+                <button type="button" class="segmented-btn is-active" data-difficulty="medium">Medium</button>
+                <button type="button" class="segmented-btn" data-difficulty="hard">Hard</button>
               </div>
             </div>
 
@@ -139,11 +189,21 @@ class CaroApp {
     this.statusBadge = this.root.querySelector('.status-badge') as HTMLSpanElement;
     this.statusText = this.root.querySelector('.status-text') as HTMLSpanElement;
     this.moveCounter = this.root.querySelector('.move-counter') as HTMLSpanElement;
+    this.scoreXValue = this.root.querySelector('[data-score="x"]') as HTMLSpanElement;
+    this.scoreDrawsValue = this.root.querySelector('[data-score="draws"]') as HTMLSpanElement;
+    this.scoreOValue = this.root.querySelector('[data-score="o"]') as HTMLSpanElement;
+    this.resetScoresBtn = this.root.querySelector('[data-action="reset-scores"]') as HTMLButtonElement;
     this.modePvpBtn = this.root.querySelector('[data-mode="pvp"]') as HTMLButtonElement;
     this.modeAiBtn = this.root.querySelector('[data-mode="ai"]') as HTMLButtonElement;
     this.sideGroup = this.root.querySelector('[data-role="side-group"]') as HTMLDivElement;
     this.sideXBtn = this.root.querySelector('[data-side="X"]') as HTMLButtonElement;
     this.sideOBtn = this.root.querySelector('[data-side="O"]') as HTMLButtonElement;
+    this.difficultyGroup = this.root.querySelector('[data-role="difficulty-group"]') as HTMLDivElement;
+    this.difficultyBtns = {
+      easy: this.root.querySelector('[data-difficulty="easy"]') as HTMLButtonElement,
+      medium: this.root.querySelector('[data-difficulty="medium"]') as HTMLButtonElement,
+      hard: this.root.querySelector('[data-difficulty="hard"]') as HTMLButtonElement,
+    };
     this.ruleToggle = this.root.querySelector('[data-role="rule-toggle"]') as HTMLInputElement;
     this.undoBtn = this.root.querySelector('[data-action="undo"]') as HTMLButtonElement;
     this.newGameBtn = this.root.querySelector('[data-action="new-game"]') as HTMLButtonElement;
@@ -163,6 +223,7 @@ class CaroApp {
         btn.dataset.row = String(r);
         btn.dataset.col = String(c);
         btn.setAttribute('role', 'gridcell');
+        btn.tabIndex = r === this.focusedCell.row && c === this.focusedCell.col ? 0 : -1;
         fragment.appendChild(btn);
         rowButtons.push(btn);
       }
@@ -180,24 +241,98 @@ class CaroApp {
       }
       const row = Number(target.dataset.row);
       const col = Number(target.dataset.col);
+      this.setFocusedCell(row, col, false);
       this.handleCellClick(row, col);
+    });
+
+    this.boardGrid.addEventListener('keydown', (event) => {
+      const target = (event.target as HTMLElement).closest('.cell') as HTMLButtonElement | null;
+      const row = target ? Number(target.dataset.row) : this.focusedCell.row;
+      const col = target ? Number(target.dataset.col) : this.focusedCell.col;
+
+      switch (event.key) {
+        case 'ArrowUp':
+          event.preventDefault();
+          this.setFocusedCell(Math.max(0, row - 1), col, true);
+          break;
+        case 'ArrowDown':
+          event.preventDefault();
+          this.setFocusedCell(Math.min(BOARD_SIZE - 1, row + 1), col, true);
+          break;
+        case 'ArrowLeft':
+          event.preventDefault();
+          this.setFocusedCell(row, Math.max(0, col - 1), true);
+          break;
+        case 'ArrowRight':
+          event.preventDefault();
+          this.setFocusedCell(row, Math.min(BOARD_SIZE - 1, col + 1), true);
+          break;
+        case 'Enter':
+        case ' ':
+          event.preventDefault();
+          this.setFocusedCell(row, col, false);
+          this.handleCellClick(row, col);
+          break;
+        default:
+          break;
+      }
     });
 
     this.modePvpBtn.addEventListener('click', () => this.handleModeChange('pvp'));
     this.modeAiBtn.addEventListener('click', () => this.handleModeChange('ai'));
     this.sideXBtn.addEventListener('click', () => this.handleSideChange('X'));
     this.sideOBtn.addEventListener('click', () => this.handleSideChange('O'));
+    this.difficultyBtns.easy.addEventListener('click', () => this.handleDifficultyChange('easy'));
+    this.difficultyBtns.medium.addEventListener('click', () => this.handleDifficultyChange('medium'));
+    this.difficultyBtns.hard.addEventListener('click', () => this.handleDifficultyChange('hard'));
 
     this.ruleToggle.addEventListener('change', () => {
       this.state = {
         ...this.state,
         blockTwoEnds: this.ruleToggle.checked,
       };
+      this.persistSettings();
       this.render();
     });
 
+    this.resetScoresBtn.addEventListener('click', () => this.handleResetScores());
     this.undoBtn.addEventListener('click', () => this.handleUndo());
     this.newGameBtn.addEventListener('click', () => this.handleNewGame());
+  }
+
+  private setFocusedCell(row: number, col: number, moveFocus: boolean): void {
+    const prev = this.cells[this.focusedCell.row]?.[this.focusedCell.col];
+    if (prev) {
+      prev.tabIndex = -1;
+    }
+
+    this.focusedCell = { row, col };
+    const next = this.cells[row]?.[col];
+    if (next) {
+      next.tabIndex = 0;
+      if (moveFocus) {
+        next.focus();
+      }
+    }
+  }
+
+  private persistSettings(): void {
+    saveSettings({
+      mode: this.state.mode,
+      humanPlayer: this.state.humanPlayer,
+      aiDifficulty: this.state.aiDifficulty,
+      blockTwoEnds: this.state.blockTwoEnds,
+    });
+  }
+
+  private commitMoveTransition(prevState: GameState, nextState: GameState): void {
+    this.state = nextState;
+    const outcome = recordGameOutcome(this.scoreboard, prevState, nextState, this.gameScored);
+    if (outcome.scoreboard !== this.scoreboard) {
+      this.scoreboard = outcome.scoreboard;
+      saveScoreboard(this.scoreboard);
+    }
+    this.gameScored = outcome.scored;
   }
 
   private cancelPendingAi(): void {
@@ -213,12 +348,13 @@ class CaroApp {
       return;
     }
 
-    const next = applyMove(this.state, row, col);
-    if (next === this.state) {
+    const prevState = this.state;
+    const next = applyMove(prevState, row, col);
+    if (next === prevState) {
       return;
     }
 
-    this.state = next;
+    this.commitMoveTransition(prevState, next);
     this.render();
     this.scheduleAiIfNeeded();
   }
@@ -228,7 +364,9 @@ class CaroApp {
       return;
     }
     this.cancelPendingAi();
+    this.gameScored = false;
     this.state = resetGame(this.state, { mode });
+    this.persistSettings();
     this.render();
     this.scheduleAiIfNeeded();
   }
@@ -238,9 +376,29 @@ class CaroApp {
       return;
     }
     this.cancelPendingAi();
+    this.gameScored = false;
     this.state = resetGame(this.state, { humanPlayer });
+    this.persistSettings();
     this.render();
     this.scheduleAiIfNeeded();
+  }
+
+  private handleDifficultyChange(aiDifficulty: AiDifficulty): void {
+    if (this.state.aiDifficulty === aiDifficulty) {
+      return;
+    }
+    this.state = {
+      ...this.state,
+      aiDifficulty,
+    };
+    this.persistSettings();
+    this.render();
+  }
+
+  private handleResetScores(): void {
+    this.scoreboard = { ...DEFAULT_SCOREBOARD };
+    saveScoreboard(this.scoreboard);
+    this.render();
   }
 
   private handleUndo(): void {
@@ -260,6 +418,7 @@ class CaroApp {
 
   private handleNewGame(): void {
     this.cancelPendingAi();
+    this.gameScored = false;
     this.state = resetGame(this.state);
     this.render();
     this.scheduleAiIfNeeded();
@@ -278,11 +437,18 @@ class CaroApp {
 
     this.aiTimer = window.setTimeout(() => {
       this.aiTimer = null;
-      const move = chooseAiMove(this.state.board, aiPlayer, this.state.blockTwoEnds);
+      const move = chooseAiMove(
+        this.state.board,
+        aiPlayer,
+        this.state.blockTwoEnds,
+        this.state.aiDifficulty,
+      );
       this.aiThinking = false;
 
       if (move && isAiTurn(this.state)) {
-        this.state = applyMove(this.state, move.row, move.col);
+        const prevState = this.state;
+        const nextState = applyMove(prevState, move.row, move.col);
+        this.commitMoveTransition(prevState, nextState);
       }
 
       this.render();
@@ -309,7 +475,7 @@ class CaroApp {
         cell.classList.toggle('is-last-move', isLast && !isWinning);
         cell.classList.toggle('is-winning', isWinning);
         cell.classList.toggle('is-playable', isPlayable);
-        cell.disabled = !isPlayable;
+        cell.setAttribute('aria-disabled', String(!isPlayable));
 
         const prevPiece = cell.dataset.piece ?? '';
         const nextPiece = value ?? '';
@@ -358,12 +524,24 @@ class CaroApp {
 
     this.moveCounter.textContent = `Moves: ${this.state.history.length}`;
 
+    // Scoreboard
+    this.scoreXValue.textContent = String(this.scoreboard.xWins);
+    this.scoreDrawsValue.textContent = String(this.scoreboard.draws);
+    this.scoreOValue.textContent = String(this.scoreboard.oWins);
+    const hasScores =
+      this.scoreboard.xWins > 0 || this.scoreboard.oWins > 0 || this.scoreboard.draws > 0;
+    this.resetScoresBtn.disabled = !hasScores;
+
     // Controls
     this.modePvpBtn.classList.toggle('is-active', this.state.mode === 'pvp');
     this.modeAiBtn.classList.toggle('is-active', this.state.mode === 'ai');
     this.sideGroup.classList.toggle('hidden', this.state.mode !== 'ai');
+    this.difficultyGroup.classList.toggle('hidden', this.state.mode !== 'ai');
     this.sideXBtn.classList.toggle('is-active', this.state.humanPlayer === 'X');
     this.sideOBtn.classList.toggle('is-active', this.state.humanPlayer === 'O');
+    this.difficultyBtns.easy.classList.toggle('is-active', this.state.aiDifficulty === 'easy');
+    this.difficultyBtns.medium.classList.toggle('is-active', this.state.aiDifficulty === 'medium');
+    this.difficultyBtns.hard.classList.toggle('is-active', this.state.aiDifficulty === 'hard');
     this.ruleToggle.checked = this.state.blockTwoEnds;
 
     const undoAvailable = this.aiThinking

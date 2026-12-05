@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   mode: 'ai',
   blockTwoEnds: true,
   humanPlayer: 'X',
+  aiDifficulty: 'medium',
 };
 
 export function getOpponent(player: Player): Player {
@@ -263,6 +264,7 @@ export function resetGame(state: GameState, overrides: Partial<GameConfig> = {})
     mode: overrides.mode ?? state.mode,
     blockTwoEnds: overrides.blockTwoEnds ?? state.blockTwoEnds,
     humanPlayer: overrides.humanPlayer ?? state.humanPlayer,
+    aiDifficulty: overrides.aiDifficulty ?? state.aiDifficulty,
   });
 }
 
