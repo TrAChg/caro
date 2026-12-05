@@ -72,7 +72,7 @@ export function isBoardFull(board: Board): boolean {
  * Checks whether the piece at (row, col) forms a winning line.
  *
  * When `blockTwoEnds` is true (Vietnamese Caro rule):
- * - An exact line of 5 whose two immediate open ends are both blocked by the
+ * - An exact line of 5 whose two immediate ends are both blocked by the
  *   opponent's pieces does NOT win.
  * - Board edges are NOT opponent pieces, so a line of 5 touching a board edge
  *   with the other end blocked by an opponent piece still wins.

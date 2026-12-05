@@ -18,34 +18,12 @@ function placeStones(board: Board, player: Player, coords: [number, number][]): 
 }
 
 /**
- * Generates a full 15x15 board pattern that contains no 5-in-a-row for either player.
- * Using a 2x2 repeating block pattern shifted every 2 rows ensures max run length <= 4
- * in horizontal, vertical, and both diagonal directions.
+ * Generates a 15x15 board filled except for the bottom-right cell with no 5-in-a-row.
+ * Alternating 1x2 horizontal pairs every row (`XXOO...` / `OOXX...`) bounds contiguous runs
+ * to at most 2 in horizontal, vertical, and both diagonal directions.
  */
 function createDrawBoardExceptLastCell(): { board: Board; lastRow: number; lastCol: number; lastPlayer: Player } {
   const board = createBoard();
-  // Pattern: every 2x2 block alternates, shifted horizontally every 2 rows:
-  // Actually, let's use a known Gomoku no-5-in-a-row tiling:
-  // row-pair 0 (r%4 in 0,1): X X O O X X O O ...
-  // row-pair 1 (r%4 in 2,3): O O X X O O X X ...
-  // Check max run:
-  // Horizontal: at most 2
-  // Vertical: at most 2
-  // Diagonal: let's check (0,0)=X, (1,1)=X, (2,2)=X, (3,3)=X, (4,4)=X -> wait!
-  // Let's shift by 1 column every 2 rows instead so diagonals break every 2-3 cells!
-  // Better yet: (Math.floor(r / 2) + Math.floor(c / 2)) % 2 gives:
-  // r=0,1: XXOOXXOO...
-  // r=2,3: OOXXOOXX...
-  // Diagonal (0,0)=X, (1,1)=X, (2,2)=X, (3,3)=X -> that's 5+!
-  // Instead, use row-by-row shift of 2 every row:
-  // Pattern: ((r % 2 === 0 ? 0 : 1) + Math.floor(c / 2)) % 2
-  // r=0: X X O O X X O O
-  // r=1: O O X X O O X X
-  // r=2: X X O O X X O O
-  // Horizontal: max 2!
-  // Vertical: alternates every row -> max 1!
-  // Diagonal down-right from (0,0): (0,0)X, (1,1)O, (2,2)O, (3,3)X, (4,4)X -> max 2!
-  // Diagonal down-left from (0,4): (0,4)X, (1,3)X, (2,2)O, (3,1)O, (4,0)X -> max 2!
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
       const val = ((r % 2) + Math.floor(c / 2)) % 2;
